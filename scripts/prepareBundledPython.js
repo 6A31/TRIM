@@ -82,10 +82,17 @@ function downloadFile(url, destination) {
 // ---- Windows (NuGet CPython) ----
 
 function expandArchive(archivePath, destinationDir) {
+  // When launched from PowerShell 7 (the GitHub Actions default shell on Windows),
+  // PSModulePath points at PS7's modules, and Windows PowerShell 5.1 would load PS7's
+  // incompatible Microsoft.PowerShell.Archive. Drop it so 5.1 uses its own modules.
+  const env = { ...process.env };
+  for (const key of Object.keys(env)) {
+    if (key.toLowerCase() === 'psmodulepath') delete env[key];
+  }
   const result = spawnSync('powershell.exe', [
     '-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-Command',
-    `Expand-Archive -LiteralPath '${archivePath.replace(/'/g, "''")}' -DestinationPath '${destinationDir.replace(/'/g, "''")}' -Force`,
-  ], { stdio: 'inherit' });
+    `$ErrorActionPreference = 'Stop'; Expand-Archive -LiteralPath '${archivePath.replace(/'/g, "''")}' -DestinationPath '${destinationDir.replace(/'/g, "''")}' -Force`,
+  ], { stdio: 'inherit', env });
   if (result.status !== 0) throw new Error(`Expand-Archive failed (exit ${result.status})`);
 }
 
