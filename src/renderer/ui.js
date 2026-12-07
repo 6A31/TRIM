@@ -506,11 +506,11 @@ async function renderResults(results) {
   }
 }
 
-/** Let the worksheet's row list use the enlarged window: 960 wide, golden-ratio tall, max 80% of the screen. */
+/** Let the worksheet's row list use the enlarged window: 900 wide, golden-ratio tall, max 80% of the screen. */
 function fitWorksheetRows(sheetEl) {
   const rows = sheetEl.querySelector('.cas-rows');
   if (!rows) return;
-  const maxWindow = Math.min(Math.round(960 / 1.618), Math.round((window.screen.availHeight || 900) * 0.8));
+  const maxWindow = Math.min(Math.round(900 / 1.618), Math.round((window.screen.availHeight || 900) * 0.8));
   rows.style.maxHeight = 'none';
   const rest = sheetEl.scrollHeight - rows.scrollHeight;
   rows.style.maxHeight = `${Math.max(120, maxWindow - getBarHeight() - rest - 6)}px`;

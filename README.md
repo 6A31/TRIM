@@ -77,7 +77,7 @@ Functions follow normal bracket rules: `expand(a+b)^2` is `(a+b)^2`, while `expa
 - Define with `:=`: `f(x) := x^2 + 1`, then `f(3)`, `g := expand(f(a+b))`, `diff(g, a)`, `f(f(x))`. A plain `=` is always an equation, never an assignment.
 - ↑/↓ (or a click) edits an earlier row; Enter saves it and recalculates every row after it, Esc cancels. Each row has copy, plot and delete buttons; deleting renumbers later `$n` references.
 - The worksheet is saved and comes back after a restart. `reset` + Enter starts a new one; `vars` lists your definitions.
-- The window widens to 960 px for the worksheet (golden-ratio tall, up to 80% of the screen) and returns to the normal 810 px bar afterwards.
+- The window widens to 900 px for the worksheet (golden-ratio tall, up to 80% of the screen) and returns to the normal 720 px bar afterwards.
 
 If your expression has variables, they show under the result (handy for catching `syn` vs `sin`). Glued letters multiply (`2ab` = `2·a·b`), but a function name glued to a letter is refused rather than guessed (`xsin(x)` asks you to write `x*sin(x)`). Anything SymPy can't do in 8 seconds is stopped instead of freezing the bar.
 

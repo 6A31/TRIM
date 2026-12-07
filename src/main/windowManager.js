@@ -5,8 +5,8 @@ const { parseLaunchArgv, shouldShowOnFirstReady } = require('./cliArgs');
 let mainWindow = null;
 let currentWorkArea = null;
 const GOLDEN = 1.618;
-const WIN_W = 810;        // normal bar; fully grown it is golden: 810 x 500
-const WIN_W_WIDE = 960;   // calculator worksheet (CAS editor): 960 x 593
+const WIN_W = 720;        // normal bar; fully grown it is golden: 720 x 445
+const WIN_W_WIDE = 900;   // calculator worksheet (CAS editor): 900 x 556
 const BAR_H = 52;
 let currentWidth = WIN_W;
 
