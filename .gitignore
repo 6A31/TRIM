@@ -10,3 +10,4 @@ Thumbs.db
 .vscode/
 RELEASING.md
 vendor/python/
+_*-backup-*/
