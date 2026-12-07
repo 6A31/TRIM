@@ -815,7 +815,7 @@ function showAILoading(statusText, queryOverride) {
   const stopBtn = document.createElement('button');
   stopBtn.className = 'ai-stop-btn';
   stopBtn.title = 'Stop (Esc)';
-  stopBtn.innerHTML = '<span class="material-symbols-rounded" style="font-size:14px">stop</span> Stop';
+  stopBtn.innerHTML = '<span class="ai-stop-icon"></span><span>Stop</span><kbd class="ai-stop-kbd">Esc</kbd>';
   stopBtn.addEventListener('mousedown', (e) => e.preventDefault());
   stopBtn.addEventListener('click', () => {
     if (window._aiQuery && window._aiQuery.abort) window._aiQuery.abort();
@@ -900,14 +900,17 @@ function buildResponseHTML(response) {
     for (const output of response.codeOutputs) {
       html += `<div class="ai-code-output">`;
       if (output.code) {
+        const lang = output.lang || 'python';
+        // highlight.js warns on languages it doesn't bundle (e.g. powershell); fall back to plain text
+        const hlLang = (typeof hljs === 'undefined' || hljs.getLanguage(lang)) ? lang : 'plaintext';
         html += `<div class="ai-code-header">
-          <span class="material-symbols-rounded" style="font-size:14px">code</span>
-          <span>Python</span>
+          <span class="material-symbols-rounded" style="font-size:14px">${output.lang ? 'terminal' : 'code'}</span>
+          <span>${escapeHtml(output.label || 'Python')}</span>
           <button class="code-copy-btn code-output-copy">
             <span class="material-symbols-rounded" style="font-size:14px">content_copy</span>
           </button>
         </div>
-        <pre class="ai-code-block"><code class="language-python">${escapeHtml(output.code)}</code></pre>`;
+        <pre class="ai-code-block"><code class="language-${escapeHtml(hlLang)}">${escapeHtml(output.code)}</code></pre>`;
       }
       if (output.stdout) {
         html += `<div class="ai-code-header">
@@ -1021,8 +1024,15 @@ function renderAIResponse(response) {
         btn.disabled = true;
         btn.innerHTML = '<span class="material-symbols-rounded" style="font-size:14px">hourglass_empty</span> Reverting...';
         const result = await window.trim.revertToTurn(response.turnIndex - 1);
-        if (result && result.reverted > 0) {
-          btn.innerHTML = `<span class="material-symbols-rounded" style="font-size:14px">check_circle</span> Reverted ${result.reverted} change${result.reverted > 1 ? 's' : ''}`;
+        const failed = (result && Array.isArray(result.errors)) ? result.errors : [];
+        if (result && (result.reverted > 0 || failed.length > 0)) {
+          const parts = [];
+          if (result.reverted > 0) parts.push(`Reverted ${result.reverted} change${result.reverted > 1 ? 's' : ''}`);
+          if (failed.length > 0) parts.push(`${failed.length} couldn't be restored`);
+          const icon = failed.length > 0 ? 'warning' : 'check_circle';
+          btn.innerHTML = `<span class="material-symbols-rounded" style="font-size:14px">${icon}</span> ${parts.join(', ')}`;
+          // Hover shows which paths failed and why (e.g. folders: restore from the Recycle Bin)
+          if (failed.length > 0) btn.title = failed.map(f => `${f.path}: ${f.error}`).join('\n');
           btn.classList.add('reverted');
 
           // Remove all DOM elements after this revert bar (subsequent turns)
@@ -1386,6 +1396,14 @@ function showConfirmation(details) {
     icon = 'delete';
     title = details.isDirectory ? 'Move folder to trash' : 'Move to trash';
     body = `<div class="confirm-path">${escapeHtml(details.path)}</div>`;
+  } else if (details.tool === 'run_command') {
+    icon = 'terminal';
+    title = `Run ${escapeHtml(details.shell || 'shell')} command`;
+    // The full command, never truncated: this is what the user is approving
+    body = `<pre class="confirm-preview confirm-command"><code>${escapeHtml(details.command || '')}</code></pre>`;
+    body += `<div class="confirm-truncated">in ${escapeHtml(details.cwd || '')}`
+      + (details.timeoutSeconds ? ` · timeout ${escapeHtml(String(details.timeoutSeconds))}s` : '')
+      + ' · not undoable with Revert</div>';
   } else {
     icon = 'warning';
     title = details.tool;
@@ -1393,9 +1411,10 @@ function showConfirmation(details) {
   }
 
   const isContinue = details.tool === 'continue_processing';
-  const approveLabel = isContinue ? 'Continue' : 'Approve';
+  const isCommand = details.tool === 'run_command';
+  const approveLabel = isContinue ? 'Continue' : isCommand ? 'Run' : 'Approve';
   const denyLabel = isContinue ? 'Stop' : 'Deny';
-  const approveIcon = isContinue ? 'play_arrow' : 'check';
+  const approveIcon = isContinue || isCommand ? 'play_arrow' : 'check';
   const denyIcon = isContinue ? 'stop' : 'close';
 
   turnDiv.innerHTML = `
@@ -1425,7 +1444,7 @@ function showConfirmation(details) {
 
   document.getElementById('confirm-approve-btn').addEventListener('click', () => {
     window.trim.respondConfirmAction(true);
-    const msg = isContinue ? 'Continuing...' : `Executing ${escapeHtml(details.tool.replace(/_/g, ' '))}...`;
+    const msg = isContinue ? 'Continuing...' : isCommand ? 'Running command...' : `Executing ${escapeHtml(details.tool.replace(/_/g, ' '))}...`;
     turnDiv.innerHTML = `
       <div class="ai-loading">
         <div class="spinner"></div>

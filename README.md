@@ -23,7 +23,7 @@ Start typing to find apps. Results sort by how often you use them, and fuzzy mat
 
 ### AI Chat
 
-Prefix with `?` for Gemini Flash or `??` for Gemini Pro. Answers use live Google Search and render Markdown with syntax highlighting, LaTeX, and copy buttons on code blocks.
+Prefix with `?` for Gemini 4 Hydrogen (fast) or `??` for Gemini 4 Neon (stronger); both can be changed in `/settings`. Answers use live Google Search and render Markdown with syntax highlighting, LaTeX, and copy buttons on code blocks.
 
 Press **Esc** (or click **Stop**) while an answer is generating to cancel it; Esc again hides the bar. Links in answers open in your default browser.
 
@@ -200,7 +200,7 @@ npm run build:linux     # Linux (AppImage)
 
 ## Stack
 
-Electron 41, vanilla JS (no frameworks), [@google/genai](https://www.npmjs.com/package/@google/genai) for Gemini 3 Flash / 3.1 Pro, bundled Python for local code execution, [SymPy](https://www.sympy.org) for the calculator, KaTeX and Plotly for math rendering and plots.
+Electron 41, vanilla JS (no frameworks), [@google/genai](https://www.npmjs.com/package/@google/genai) for Gemini 4 Hydrogen / Neon, bundled Python for local code execution, [SymPy](https://www.sympy.org) for the calculator, KaTeX and Plotly for math rendering and plots.
 
 ## License
 

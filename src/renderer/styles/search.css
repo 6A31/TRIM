@@ -356,19 +356,43 @@
   margin-left: auto;
   display: inline-flex;
   align-items: center;
-  gap: 4px;
-  padding: 3px 10px;
-  border: 1px solid var(--border);
-  border-radius: 6px;
-  background: transparent;
+  gap: 7px;
+  height: 26px;
+  padding: 0 5px 0 10px;
+  border: 1px solid rgba(255, 255, 255, 0.10);
+  border-radius: 7px;
+  background: rgba(255, 255, 255, 0.04);
   color: var(--text-secondary);
-  font-size: 12px;
+  font: 500 12px/1 var(--font);
   cursor: pointer;
+  transition: background 0.15s, border-color 0.15s, color 0.15s;
+}
+
+/* Solid square, drawn in CSS so it is crisp and centred on the text */
+.ai-stop-icon {
+  width: 8px;
+  height: 8px;
+  border-radius: 2px;
+  background: currentColor;
+  transition: background 0.15s;
+}
+
+.ai-stop-kbd {
+  font: 500 10px/1 var(--font);
+  padding: 3px 5px;
+  border-radius: 4px;
+  background: rgba(255, 255, 255, 0.07);
+  color: var(--text-muted);
 }
 
 .ai-stop-btn:hover {
   color: var(--text-primary);
-  border-color: var(--accent);
+  background: rgba(255, 107, 107, 0.10);
+  border-color: rgba(255, 107, 107, 0.35);
+}
+
+.ai-stop-btn:hover .ai-stop-icon {
+  background: #ff6b6b;
 }
 
 .ai-loading .spinner {
@@ -1033,6 +1057,13 @@ pre:hover .code-copy-btn,
   color: var(--text-primary);
   background: none;
   padding: 0;
+}
+
+/* Commands wrap so nothing is hidden off to the side of what is being approved */
+.confirm-command {
+  max-height: 200px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
 }
 
 .confirm-truncated {

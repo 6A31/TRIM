@@ -6,6 +6,9 @@ const crypto = require('crypto');
 const os = require('os');
 const { IPC, DEFAULTS } = require('../shared/constants');
 const { createPlatformAdapter } = require('./platformAdapter');
+const { replaceFirstLiteral, snapshotPath, restoreChange, readTextPreview } = require('./aiFileTools');
+const { runCommand, shellLabel, clampTimeout } = require('./aiCommand');
+const { initAILog, logAIEvent, describeError, isRetryableAIError } = require('./aiLog');
 
 let appCache = null;
 const iconCache = new Map();
@@ -341,10 +344,20 @@ function getSettingsPath() {
   return path.join(app.getPath('userData'), 'settings.json');
 }
 
+// Earlier releases saved their default model names into settings.json; move those to
+// the current defaults (a model the user typed in themselves is left alone).
+const OLD_DEFAULT_MODELS = {
+  model: ['gemini-2.5-flash', 'gemini-3-flash-preview'],
+  modelPro: ['gemini-3.1-pro-preview'],
+};
+
 function loadSettingsSync() {
   try {
     const raw = fs.readFileSync(getSettingsPath(), 'utf-8');
     const settings = { ...DEFAULTS, ...JSON.parse(raw) };
+    for (const [key, oldNames] of Object.entries(OLD_DEFAULT_MODELS)) {
+      if (oldNames.includes(settings[key])) settings[key] = DEFAULTS[key];
+    }
     // Decrypt API key: prefer OS keyring, then machine-local AES-GCM fallback
     if (!settings.apiKey && settings.apiKeyEncrypted) {
       try {
@@ -461,7 +474,7 @@ function saveSettingsWithEncryption(settings) {
 
 const PYTHON_TOOL = {
   name: 'run_python',
-  description: 'Execute a Python code snippet. Use for calculations, data processing, plotting charts, or any task that benefits from code execution. You can install pip packages first. For plots, use matplotlib and ALWAYS save to the path in the PLOT_PATH variable with plt.savefig(PLOT_PATH) - it will be displayed to the user automatically. NEVER save plots to any other filename or reference images in your response text - only use PLOT_PATH. Set show_output to true if the user should see the code and its output, false if you just need the result internally. IMPORTANT: Every package listed in "packages" MUST have a corresponding import in "code", and every third-party module imported in "code" MUST be listed in "packages". Do not request a package install without actually using the import.',
+  description: 'Execute a Python code snippet. Use for calculations, data processing and plotting charts. Never use it to run OS commands or change files and settings; use run_command for that so the user can approve it. You can install pip packages first. For plots, use matplotlib and ALWAYS save to the path in the PLOT_PATH variable with plt.savefig(PLOT_PATH) - it will be displayed to the user automatically. NEVER save plots to any other filename or reference images in your response text - only use PLOT_PATH. Set show_output to true if the user should see the code and its output, false if you just need the result internally. IMPORTANT: Every package listed in "packages" MUST have a corresponding import in "code", and every third-party module imported in "code" MUST be listed in "packages". Do not request a package install without actually using the import.',
   parameters: {
     type: 'OBJECT',
     properties: {
@@ -538,6 +551,20 @@ const GENERATE_IMAGE_TOOL = {
       prompt: { type: 'STRING', description: 'Detailed text prompt describing the image to generate' },
     },
     required: ['prompt'],
+  },
+};
+
+const RUN_COMMAND_TOOL = {
+  name: 'run_command',
+  description: 'Run a shell command on the user\'s computer: PowerShell on Windows, sh on macOS/Linux. Use this for every system task: installing or updating software (winget), moving/renaming/searching many files, processes, services, system settings, networking, git, npm, and anything else you would type into a terminal. The user sees the exact command and approves it before it runs. Commands run non-interactively (no prompts, no GUI input), so pass flags like -Force / --yes / --accept-package-agreements where a tool would otherwise ask.',
+  parameters: {
+    type: 'OBJECT',
+    properties: {
+      command: { type: 'STRING', description: 'The command or short script to run. Multiple lines are allowed.' },
+      working_directory: { type: 'STRING', description: 'Absolute folder to run in. Defaults to the user\'s home folder.' },
+      timeout_seconds: { type: 'NUMBER', description: 'Kill the command after this many seconds (default 60, max 600). Raise it for installs or long builds.' },
+    },
+    required: ['command'],
   },
 };
 
@@ -860,10 +887,10 @@ function executeEditFile(filePath, oldText, newText) {
   }
   try {
     const content = fs.readFileSync(filePath, 'utf-8');
-    if (!content.includes(oldText)) {
+    const updated = replaceFirstLiteral(content, String(oldText ?? ''), String(newText ?? ''));
+    if (updated === null || !oldText) {
       return { error: 'old_text not found in file' };
     }
-    const updated = content.replace(oldText, newText);
     fs.writeFileSync(filePath, updated, 'utf-8');
     return { success: true, path: filePath };
   } catch (err) {
@@ -943,13 +970,19 @@ Math vs money (important):
 
 You have access to these tools:
 
+**run_command** - Run a shell command on the user's computer (PowerShell on Windows, sh on macOS/Linux). This is your main tool for getting things done on the system:
+- Use it for ANY system task: installing/updating/removing software (prefer winget on Windows), bulk file operations (move, rename, copy, search, zip), processes and services, system settings and info, networking, git, npm, builds, opening apps or URLs (Start-Process).
+- The user sees the exact command and approves it before it runs, so write clear, readable commands; one focused command per step is easier to approve than a giant script.
+- Commands are non-interactive: add -Force, --yes, -y, --accept-package-agreements --accept-source-agreements etc. where a tool would otherwise prompt. Raise timeout_seconds for installs and long builds.
+- Read the result (exit_code, stdout, stderr) and fix or explain failures.
+
 **run_python** - Execute Python code locally for computation, data processing, plotting:
 - Save plots to PLOT_PATH using plt.savefig(PLOT_PATH) - shown automatically
 - NEVER save plots to other paths or reference images in text (no ![](...)  links)
-- NEVER use Python for file system operations - use the dedicated file tools below
+- NEVER run OS commands or change the system from Python (no subprocess, os.system, shutil file moves/deletes) - use run_command so the user can approve it
+- NEVER use Python for file system operations - use run_command or the file tools below
 - Set show_output=true when user should see code/result, false for intermediate calculations
 - Set working_directory to an absolute path when the user wants to work with files in a specific location (e.g. their Desktop). Relative paths in code will resolve from there.
-- Use subprocess.run() for OS commands when Python alone isn't enough (e.g. git, npm, system utils)
 
 **File tools** - For interacting with the user's file system:
 - read_file(path) - Read file contents (no confirmation needed)
@@ -983,6 +1016,7 @@ const AI_TOOLS = [
   { codeExecution: {} },
   { functionDeclarations: [
     PYTHON_TOOL,
+    RUN_COMMAND_TOOL,
     READ_FILE_TOOL,
     WRITE_FILE_TOOL,
     EDIT_FILE_TOOL,
@@ -994,6 +1028,8 @@ const AI_TOOLS = [
 
 // Map text models to their image-capable counterparts
 const IMAGE_MODEL_MAP = {
+  'gemini-4-hydrogen': 'gemini-3.1-flash-image-preview',
+  'gemini-4-neon': 'gemini-3-pro-image-preview',
   'gemini-3-flash-preview': 'gemini-3.1-flash-image-preview',
   'gemini-3.1-pro-preview': 'gemini-3-pro-image-preview',
   'gemini-2.5-flash': 'gemini-3.1-flash-image-preview',
@@ -1123,10 +1159,16 @@ function resolveFileReferences(query) {
         });
         processedText = processedText.replace(file.ref, `[Attached image: ${path.basename(file.filePath)}]`);
       } else {
-        // Text file - inline contents
-        const content = fs.readFileSync(file.filePath, 'utf-8');
-        processedText = processedText.replace(file.ref, `[File: ${path.basename(file.filePath)}]`);
-        processedText += `\n\n--- Contents of ${file.filePath} ---\n${content.slice(0, 50000)}\n--- End of file ---`;
+        // Text file - inline the start (never load the whole file; refuse binaries)
+        const name = path.basename(file.filePath);
+        const preview = readTextPreview(file.filePath, 50000);
+        if (preview.binary) {
+          processedText = processedText.replace(file.ref, () => `[Binary file not attached: ${name} (only text, PDF and image files can be attached)]`);
+          continue;
+        }
+        processedText = processedText.replace(file.ref, () => `[File: ${name}]`);
+        const note = preview.truncated ? '\n... [truncated: only the first part of the file is included]' : '';
+        processedText += `\n\n--- Contents of ${file.filePath} ---\n${preview.text}${note}\n--- End of file ---`;
       }
     } catch (err) {
       dbg(`[#REF RESOLVE] Error reading "${file.filePath}":`, err.message);
@@ -1168,8 +1210,8 @@ async function handleAIQuery(event, query, usePro, forceShowOutput, followUp, pa
 
   const settings = loadSettingsSync();
   const modelName = usePro
-    ? (settings.modelPro || 'gemini-3.1-pro-preview')
-    : (settings.model || 'gemini-3-flash-preview');
+    ? (settings.modelPro || DEFAULTS.modelPro)
+    : (settings.model || DEFAULTS.model);
 
   sendStatus(event, usePro ? 'Asking Gemini Pro...' : 'Asking Gemini...');
 
@@ -1330,6 +1372,47 @@ async function handleAIQuery(event, query, usePro, forceShowOutput, followUp, pa
                 id: fc.id,
               },
             });
+          } else if (fc.name === 'run_command') {
+            const command = String(fc.args?.command || '');
+            const requestedDir = fc.args?.working_directory ? String(fc.args.working_directory) : '';
+            const cwd = requestedDir || os.homedir();
+            const shell = shellLabel();
+            let result;
+            if (!command.trim()) {
+              result = { error: 'Missing command.' };
+            } else if (requestedDir && !(fs.existsSync(cwd) && fs.statSync(cwd).isDirectory())) {
+              result = { error: `working_directory does not exist: ${cwd}` };
+            } else {
+              sendStatus(event, 'Waiting for approval...');
+              const approved = await requestConfirmation(event, {
+                tool: 'run_command', command, cwd, shell,
+                timeoutSeconds: clampTimeout(fc.args?.timeout_seconds) / 1000,
+              });
+              if (isAborted()) return { error: '__aborted__' };
+              if (!approved) {
+                result = { error: 'User denied this command.' };
+              } else {
+                sendStatus(event, 'Running command...');
+                try {
+                  result = await runCommand(command, { cwd, timeoutSeconds: fc.args?.timeout_seconds, signal: controller.signal });
+                } catch (err) {
+                  result = { error: `Could not start ${shell}: ${err.message}` };
+                }
+                if (isAborted()) return { error: '__aborted__' };
+                if (result.timed_out) result.note = 'The command was killed after reaching its timeout.';
+                // The user approved it, so always show what ran and what came back
+                const failed = result.error || result.timed_out || (result.exit_code !== 0 && result.exit_code !== null);
+                const shown = [result.stdout, !failed ? result.stderr : ''].filter(Boolean).join('\n');
+                const errText = result.error
+                  || [failed ? result.stderr : '', result.timed_out ? '[Timed out]' : '', (!result.timed_out && result.exit_code) ? `[Exit code ${result.exit_code}]` : '']
+                    .filter(Boolean).join('\n');
+                codeOutputs.push({ code: command, lang: process.platform === 'win32' ? 'powershell' : 'bash', label: shell, stdout: shown || null, error: errText || null, plot: null });
+              }
+            }
+            sendStatus(event, 'Analyzing results...');
+            responseParts.push({
+              functionResponse: { name: 'run_command', response: { result }, id: fc.id },
+            });
           } else if (fc.name === 'read_file') {
             sendStatus(event, 'Reading file...');
             const result = executeReadFile(fc.args.path);
@@ -1363,9 +1446,8 @@ async function handleAIQuery(event, query, usePro, forceShowOutput, followUp, pa
 
             let result;
             if (approved) {
-              // Snapshot file state before mutation for revert support
-              let beforeContent = null;
-              try { beforeContent = fs.readFileSync(fc.args.path, 'utf-8'); } catch {}
+              // Byte-exact snapshot before mutation for revert support
+              const snapshot = snapshotPath(fc.args.path);
 
               sendStatus(event, `Executing ${fc.name.replace(/_/g, ' ')}...`);
               if (fc.name === 'write_file') {
@@ -1378,17 +1460,7 @@ async function handleAIQuery(event, query, usePro, forceShowOutput, followUp, pa
 
               // Record change for revert if it succeeded
               if (result && result.success) {
-                let afterContent = null;
-                if (fc.name !== 'delete_file') {
-                  try { afterContent = fs.readFileSync(fc.args.path, 'utf-8'); } catch {}
-                }
-                fileChangeLog.push({
-                  turn: turnCounter,
-                  tool: fc.name,
-                  path: fc.args.path,
-                  before: beforeContent,
-                  after: afterContent,
-                });
+                fileChangeLog.push({ turn: currentTurn, tool: fc.name, path: fc.args.path, ...snapshot });
               }
             } else {
               result = { error: 'User denied this operation.' };
@@ -1413,15 +1485,32 @@ async function handleAIQuery(event, query, usePro, forceShowOutput, followUp, pa
                 });
                 continue;
               }
-              // Gemini image models require TEXT+IMAGE modalities (IMAGE-only fails)
-              const imgResponse = await ai.models.generateContent({
-                model: imageModel,
-                contents: [{ role: 'user', parts: [{ text: promptText }] }],
-                config: {
-                  responseModalities: ['TEXT', 'IMAGE'],
-                  abortSignal: controller.signal,
-                },
-              });
+              // Image models are often overloaded (503 "high demand"): retry once, then try the
+              // other image model before giving up.
+              const fallbackModel = imageModel.includes('pro') ? 'gemini-3.1-flash-image-preview' : 'gemini-3-pro-image-preview';
+              const attempts = [imageModel, imageModel, fallbackModel];
+              let imgResponse;
+              let usedModel = imageModel;
+              for (let i = 0; i < attempts.length; i++) {
+                usedModel = attempts[i];
+                try {
+                  // Gemini image models require TEXT+IMAGE modalities (IMAGE-only fails)
+                  imgResponse = await ai.models.generateContent({
+                    model: usedModel,
+                    contents: [{ role: 'user', parts: [{ text: promptText }] }],
+                    config: {
+                      responseModalities: ['TEXT', 'IMAGE'],
+                      abortSignal: controller.signal,
+                    },
+                  });
+                  break;
+                } catch (attemptErr) {
+                  if (isAborted() || !isRetryableAIError(attemptErr) || i === attempts.length - 1) throw attemptErr;
+                  logAIEvent('image_retry', { model: usedModel, attempt: i + 1, error: describeError(attemptErr) });
+                  sendStatus(event, i === 0 ? 'Image model busy, retrying...' : 'Trying another image model...');
+                  if (i === 0) await new Promise(r => setTimeout(r, 2000));
+                }
+              }
               const imgCandidate = imgResponse.candidates?.[0];
               const imgParts = imgCandidate?.content?.parts || [];
               let imageGenerated = false;
@@ -1445,14 +1534,15 @@ async function handleAIQuery(event, query, usePro, forceShowOutput, followUp, pa
                   name: 'generate_image',
                   response: {
                     result: imageGenerated
-                      ? { success: true, model: imageModel, note: 'The image is already displayed to the user. Reply with at most one short sentence; do not repeat the prompt or output JSON.' }
-                      : { error: imageNote || `No image was generated by ${imageModel}.` },
+                      ? { success: true, model: usedModel, note: 'The image is already displayed to the user. Reply with at most one short sentence; do not repeat the prompt or output JSON.' }
+                      : { error: imageNote || `No image was generated by ${usedModel}.` },
                   },
                   id: fc.id,
                 },
               });
             } catch (imgErr) {
               dbg('[IMAGE GEN]', imgErr);
+              if (!isAborted()) logAIEvent('image_error', { model: imageModel, error: describeError(imgErr) });
               responseParts.push({
                 functionResponse: {
                   name: 'generate_image',
@@ -1515,6 +1605,20 @@ async function handleAIQuery(event, query, usePro, forceShowOutput, followUp, pa
 
         text = sanitizeAIResponseText(text, { hasGeneratedImages: generatedImages.length > 0 });
 
+        // An answer with nothing to show (blocked prompt, safety stop, token limit) looks like
+        // "it doesn't work" to the user; record why
+        if (!text && codeOutputs.length === 0 && generatedImages.length === 0) {
+          logAIEvent('empty_answer', {
+            model: modelName,
+            finishReason: candidate?.finishReason || null,
+            finishMessage: candidate?.finishMessage || null,
+            blockReason: response.promptFeedback?.blockReason || null,
+            hasCandidate: !!candidate,
+          });
+          const reason = response.promptFeedback?.blockReason || candidate?.finishReason;
+          text = `_Gemini returned no answer${reason ? ` (${String(reason).toLowerCase().replace(/_/g, ' ')})` : ''}. Try again or rephrase._`;
+        }
+
         // Save conversation history for follow-ups
         if (candidate?.content) {
           contents.push(candidate.content);
@@ -1533,13 +1637,18 @@ async function handleAIQuery(event, query, usePro, forceShowOutput, followUp, pa
     const keepGoing = await requestConfirmation(event, { tool: 'continue_processing', roundsUsed: round });
     if (isAborted()) return { error: '__aborted__' };
     if (!keepGoing) {
+      const stopText = 'Stopped after ' + round + ' rounds.';
+      // Keep the turn (tool calls, results, file changes) in memory so follow-ups know what happened
+      contents.push({ role: 'model', parts: [{ text: `${stopText} The user chose to stop here before I finished.` }] });
+      chatHistory = { contents, model: modelName };
       const hadFileChanges = fileChangeLog.some(c => c.turn === currentTurn);
-      return { text: 'Stopped after ' + round + ' rounds.', sources: [], codeOutputs, generatedImages, turnIndex: currentTurn, hadFileChanges };
+      return { text: stopText, sources: [], codeOutputs, generatedImages, turnIndex: currentTurn, hadFileChanges };
     }
     round = 0; // reset and continue the outer loop
     } // end outer while
   } catch (err) {
     if (isAborted() || (err && err.name === 'AbortError')) return { error: '__aborted__' };
+    logAIEvent('query_error', { model: modelName, mode: usePro ? 'ai_pro' : 'ai', followUp: !!followUp, error: describeError(err) });
     return { error: friendlyError(err) };
   } finally {
     if (activeAbortController === controller) activeAbortController = null;
@@ -1834,6 +1943,7 @@ function stopCasEngine() {
 
 function registerHandlers(ipcMain) {
   ipcMainRef = ipcMain;
+  initAILog(path.join(app.getPath('userData'), 'logs'));
 
   ipcMain.handle(IPC.CAS_EVAL, async (_e, input, commit) => getCasEngine().evaluate(String(input ?? ''), { commit: !!commit }));
   ipcMain.handle(IPC.CAS_RESET, async () => getCasEngine().reset());
@@ -2268,16 +2378,7 @@ function registerHandlers(ipcMain) {
     const errors = [];
     for (const change of toRevert) {
       try {
-        if (change.before === null) {
-          // File didn't exist before → delete it
-          if (fs.existsSync(change.path)) {
-            fs.unlinkSync(change.path);
-          }
-        } else {
-          // Restore the previous content
-          fs.mkdirSync(path.dirname(change.path), { recursive: true });
-          fs.writeFileSync(change.path, change.before, 'utf-8');
-        }
+        restoreChange(change);
         reverted++;
       } catch (err) {
         errors.push({ path: change.path, error: err.message });
