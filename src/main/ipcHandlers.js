@@ -347,7 +347,7 @@ function getSettingsPath() {
 // Earlier releases saved their default model names into settings.json; move those to
 // the current defaults (a model the user typed in themselves is left alone).
 const OLD_DEFAULT_MODELS = {
-  model: ['gemini-2.5-flash', 'gemini-3-flash-preview'],
+  model: ['gemini-2.5-flash', 'gemini-4-hydrogen'],
   modelPro: ['gemini-3.1-pro-preview'],
 };
 

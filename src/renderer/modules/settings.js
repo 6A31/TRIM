@@ -337,8 +337,8 @@ async function render() {
     <div class="settings-group">
       <label class="settings-label">Flash Model <span class="settings-prefix">?</span></label>
       <input type="text" class="settings-input" id="settings-model"
-        placeholder="gemini-4-hydrogen"
-        value="${escapeAttr(settings.model || 'gemini-4-hydrogen')}">
+        placeholder="gemini-3-flash-preview"
+        value="${escapeAttr(settings.model || 'gemini-3-flash-preview')}">
     </div>
     <div class="settings-group">
       <label class="settings-label">Pro Model <span class="settings-prefix">??</span></label>

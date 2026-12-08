@@ -55,7 +55,7 @@ const DEFAULT_SHORTCUT = 'Alt+Space';
 
 const DEFAULTS = {
   theme: 'dark',
-  model: 'gemini-4-hydrogen',
+  model: 'gemini-3-flash-preview',
   modelPro: 'gemini-4-neon',
   apiKey: '',
   searchPaths: [],
